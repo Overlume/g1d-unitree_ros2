@@ -1,0 +1,21 @@
+
+# 现场保留，不上传
+/unitree_ros2/
+/1.txt
+/该文件夹说明.txt
+
+# ROS 2 构建产物
+build/
+install/
+log/
+
+# Python 缓存及安装产物
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.pytest_cache/
+
+# 本地编辑器配置
+.vscode/
+.idea/
