@@ -1,5 +1,6 @@
 """G1-D 只读状态监测节点。"""
 import rclpy
+import math
 from time import monotonic
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -11,6 +12,34 @@ from rclpy.qos import (
 )
 from unitree_hg.msg import LowState
 
+COMMON_JOINT_NAMES = {
+    12: 'WAIST_YAW',
+    15: 'L_SHOULDER_PITCH',
+    16: 'L_SHOULDER_ROLL',
+    17: 'L_SHOULDER_YAW',
+    18: 'L_ELBOW',
+    19: 'L_WRIST_ROLL',
+    20: 'L_WRIST_PITCH',
+    21: 'L_WRIST_YAW',
+    22: 'R_SHOULDER_PITCH',
+    23: 'R_SHOULDER_ROLL',
+    24: 'R_SHOULDER_YAW',
+    25: 'R_ELBOW',
+    26: 'R_WRIST_ROLL',
+    27: 'R_WRIST_PITCH',
+    28: 'R_WRIST_YAW',
+}
+
+
+def joint_name(index, mode_pr):
+    """根据用户提供的 G1-D 表解析索引，未知模式不猜测。"""
+    if mode_pr not in (0, 1):
+        return f'UNMAPPED_INDEX_{index}'
+
+    if index == 14:
+        return 'WAIST_PITCH' if mode_pr == 0 else 'WAIST_B'
+
+    return COMMON_JOINT_NAMES.get(index, f'UNMAPPED_INDEX_{index}')
 
 class G1DStateMonitor(Node):
     """只读接收 G1-D 状态消息。"""
@@ -58,6 +87,45 @@ class G1DStateMonitor(Node):
                 f'收到首条 LowState：tick={msg.tick}，'
                 f'电机数组容量={len(msg.motor_state)}'
             )
+
+            self.get_logger().info(f'首帧 mode_pr={msg.mode_pr}')
+
+            for index in sorted((*COMMON_JOINT_NAMES, 14)):
+                if index >= len(msg.motor_state):
+                    self.get_logger().warning(
+                        f'消息数组中不存在索引 {index}'
+                    )
+                    continue
+
+                motor = msg.motor_state[index]
+                name = joint_name(index, msg.mode_pr)
+                self.get_logger().info(
+                    f'index={index} name={name} '
+                    f'q={motor.q:.5f} dq={motor.dq:.5f} '
+                    f'tau_est={motor.tau_est:.5f}'
+                )
+
+            imu = msg.imu_state
+            quaternion = list(imu.quaternion)
+            finite = all(math.isfinite(x) for x in quaternion)
+            norm = math.sqrt(sum(x * x for x in quaternion))
+
+            self.get_logger().info(
+                f'首帧 IMU：quaternion={quaternion}，'
+                f'范数={norm:.6f}，'
+                f'gyroscope={list(imu.gyroscope)}，'
+                f'accelerometer={list(imu.accelerometer)}，'
+                f'rpy={list(imu.rpy)}'
+            )
+
+            if not finite or norm < 1e-6:
+                self.get_logger().warning(
+                    '首帧 IMU 四元数无效，不用于姿态计算。'
+                )
+            elif abs(norm - 1.0) > 0.01:
+                self.get_logger().warning(
+                    '首帧 IMU 四元数范数偏离 1，需进一步核实。'
+                )
 
     def report_statistics(self):
         """根据本机单调时钟统计接收频率。"""
